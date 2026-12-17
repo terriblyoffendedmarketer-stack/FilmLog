@@ -18,7 +18,7 @@
 # Requires: TMDB_API_KEY in .env; curated images in filmlog.db (scripts/curate_film_images.py)
 #   for films FilmLog knows; others are curated on the fly (Pillow + numpy in the venv).
 #   Jellyfin running on localhost:8096 gives exact TMDB ids; otherwise falls back to
-#   ~/Documents/Claude Code/Jellyfin Mac/jellyfin-mac-setup/library.json + title/year matching.
+#   ~/jellyfin-mac-setup/library.json (see filmlog/jellyfin_source.py) + title/year matching.
 #   For exact ids set JELLYFIN_USER / JELLYFIN_PASS (and optionally JELLYFIN_URL) in .env —
 #   without them it uses library.json matching.
 #
@@ -53,7 +53,9 @@ load_dotenv(ROOT / ".env")
 
 from filmlog import db, images  # noqa: E402
 
-LIBRARY_JSON = Path.home() / "Documents" / "Claude Code" / "Jellyfin Mac" / "jellyfin-mac-setup" / "library.json"
+from filmlog.jellyfin_source import JELLYFIN_DIR  # noqa: E402
+
+LIBRARY_JSON = JELLYFIN_DIR / "library.json"
 JF_URL = os.getenv("JELLYFIN_URL", "http://localhost:8096")
 JF_USER = os.getenv("JELLYFIN_USER", "")
 JF_PASS = os.getenv("JELLYFIN_PASS", "")  # never hard-code: this file is in a public-ish repo

@@ -2,7 +2,7 @@
 
 ## Status
 - **Current Phase:** Phase 6 — Enrich "Haven't Seen This" Failsafe, In-Place Film Inspector, Spacious Thematic Knowledge Graph & Issue Generation 500 Diagnostics Fixed
-- **In Progress:** Curated artwork pipeline (2026-11-11): textless covers, de-duplicated stills, distinct hero image, alt posters, Jellyfin artwork export
+- **In Progress:** Jellyfin -> FilmLog unified (2026-12-17): reads the LIVE `~/jellyfin-mac-setup` (GitHub copy as fallback) via `filmlog/jellyfin_source.py`; 70 new films added, 31 duplicates + 6 wrong matches fixed
 - **What's Next:** Jellyfin artwork export DONE 2026-11-11 (2,186 images added, verified add-only with `scripts/verify_drive_snapshot.py`, 0 truncated). Leftover: No One Killed Jessica on the drive has no subtitles since the user replaced the file. Then GitHub commit poller for web-generated notes
 - **Known issues:** `scripts/test_filmlog_e2e.py` generates a REAL issue via Gemini and leaves it in `filmlog.db` — delete it after running. `public/style.css` is a stale orphan (the served file is `public/static/style.css`, a copy of `static/style.css`).
 - **Live URL:** https://film-log-tau.vercel.app/ (Owner password: `8544`)
@@ -31,11 +31,13 @@
 - `filmlog/recommend.py` — Magazine editorial recommendation generator & anti-fatigue cooldowns
 - `filmlog/attributes.py` — Taste attribute extraction via Gemini
 - `filmlog/tmdb.py` — TMDB metadata and poster resolver
+- `filmlog/jellyfin_source.py` — THE one place that says where Jellyfin data (library.json, film_comments.json) is read from
 - `filmlog/images.py` — Artwork curation: ranks TMDB stills/posters (textless first), drops near-duplicates (offline; needs Pillow+numpy)
 - `film_images` table — curated artwork per film (backdrop/poster/logo, rank 0 = best); films.backdrop_url = cover, secondary_backdrop_url = a DIFFERENT still (or NULL), alt_poster_url = a different poster
 - `filmlog.db` — SQLite database with 137 watched and 897 watchlist films
 - `public/` & `static/` — CSS, `visitor.js`, `manifest.json`, `sw.js`, and PWA icons
-- `scripts/sync_jellyfin.py` — Matches local Jellyfin library & merges personal comments into DB
+- `scripts/sync_jellyfin.py` — Adds new Jellyfin titles to the watchlist (add-only; `--dry-run`), merges Jellyfin comments; hand-checked `OVERRIDES`; `jellyfin_links` table remembers matches
+- `scripts/backfill_genres.py` — Fills missing TMDB genres/runtime/overview (never overwrites)
 - `scripts/test_filmlog_e2e.py` — Comprehensive end-to-end verification test suite
 - `scripts/curate_film_images.py` — Backfills curated artwork for every film (resumable; commit filmlog.db after)
 - `scripts/verify_drive_snapshot.py` — Proves a drive job only added files (diff vs a size/mtime snapshot, opens every new image)
@@ -52,8 +54,8 @@ uv venv && uv pip install -r requirements.txt
 # 2. Local development
 flask --app app run --debug --port 5001
 
-# 3. Jellyfin sync
-python3 scripts/sync_jellyfin.py
+# 3. Jellyfin sync (add-only), then commit + push filmlog.db: Vercel redeploys from GitHub main
+.venv/bin/python scripts/sync_jellyfin.py --dry-run && .venv/bin/python scripts/sync_jellyfin.py
 
 # 4. End-to-end verification
 python3 scripts/test_filmlog_e2e.py
@@ -63,6 +65,12 @@ uv pip install pillow numpy
 .venv/bin/python scripts/curate_film_images.py              # new/uncurated films only
 .venv/bin/python scripts/export_jellyfin_artwork.py         # dry run; add --write --refresh
 ```
+
+### How the pieces connect (one direction each, nothing writes back)
+Jellyfin -> `~/jellyfin-mac-setup/library.json` (LaunchAgent every 5 min, pushed to GitHub `jellyfin-mac-setup`,
+also builds the Film Library page) -> `scripts/sync_jellyfin.py` (run by hand) -> `filmlog.db` -> push to GitHub
+`FilmLog` main -> Vercel auto-deploys the live app. `~/Documents/Claude Code/Jellyfin Mac/jellyfin-mac-setup` is an
+OLD clone: never read from it. Notes written on the live site stay in Vercel's /tmp and are lost (Phase 7).
 
 ### How issue images are chosen
 Cover (top of issue + Tonight tile) = hero's `backdrop_url` (best textless still). The hero's own

@@ -1,29 +1,36 @@
-# scripts/sync_jellyfin.py — Syncs Jellyfin Mac library & personal comments into FilmLog.
+# scripts/sync_jellyfin.py — Adds new Jellyfin titles to the FilmLog watchlist and merges Jellyfin comments.
 #
 # Usage:
 #   cd ~/Documents/"Claude Code"/FilmLog
-#   .venv/bin/python3 scripts/sync_jellyfin.py
+#   .venv/bin/python scripts/sync_jellyfin.py            # do it
+#   .venv/bin/python scripts/sync_jellyfin.py --dry-run  # only list what would be added
+#   Then commit + push filmlog.db: the live Vercel app redeploys from GitHub main.
 #
-# Requires:
-#   - TMDB_API_KEY in .env
-#   - ~/Documents/Claude Code/Jellyfin Mac/jellyfin-mac-setup/library.json
-#   - ~/Documents/Claude Code/Jellyfin Mac/jellyfin-mac-setup/film_comments.json
+# Requires: TMDB_API_KEY in .env. Jellyfin data comes from filmlog/jellyfin_source.py
+#   (~/jellyfin-mac-setup, the live folder its LaunchAgent updates every 5 min; GitHub copy as fallback).
+#
+# Rules:
+#   - Never changes a film you already have (watched stays watched, notes untouched). Only adds.
+#   - Every Jellyfin title it has resolved once is remembered in the jellyfin_links table, so a film
+#     you later delete from FilmLog is not re-added, and differently-spelled titles skip TMDB next time.
 #
 # Gotchas:
-#   - Titles from Jellyfin filenames often contain release tags like "(Dub)", "[Movie]",
-#     or resolution tags (".x264"). These must be stripped before TMDB search.
-#   - Some titles have years embedded in the name string; extract the year if missing.
-#   - When merging film_comments.json, only replace notes if existing notes are generic
-#     (e.g., "Hall of Fame", "Hall of Fame #1") so user customizations are preserved.
+#   - Jellyfin names differ from TMDB titles ("Leon" vs "Léon", "Dev.D", "Mom" vs "Young Mom"). Title
+#     matching alone misses them; the old version then INSERTED a second row for the same tmdb_id
+#     (31 duplicates, cleaned 2026-12-17). Always check the resolved tmdb_id against user_films.
+#   - get_movie_details() returns genres under "tmdb_genres", not "genres". Reading "genres" stored NULL.
+#   - Series must be searched with search_tv; movie and TV ids are separate TMDB namespaces but share
+#     films.tmdb_id here, so a TV id that equals an existing movie's id is skipped, not merged.
+#   - macOS file names may be Unicode NFD: "투 제니" from Jellyfin != the same text typed here. NFC first.
+#   - Release-tag junk ("[1080p]", "(Dub)", ".x264", "Complete Box Set BRRip") must be stripped first.
 
-import os
 import re
 import sys
-import json
+import unicodedata
 import time
+import argparse
 from pathlib import Path
 
-# Add project root to path
 PROJECT_ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
@@ -31,177 +38,198 @@ from dotenv import load_dotenv
 load_dotenv(PROJECT_ROOT / ".env")
 
 from filmlog import db, tmdb
-
-
-JELLYFIN_DIR = Path.home() / "Documents" / "Claude Code" / "Jellyfin Mac" / "jellyfin-mac-setup"
-LIBRARY_JSON = JELLYFIN_DIR / "library.json"
-COMMENTS_JSON = JELLYFIN_DIR / "film_comments.json"
+from filmlog.jellyfin_source import load_library, load_comments
 
 
 def clean_title(raw_title: str) -> tuple[str, int | None]:
     """Clean filename/tag noise from Jellyfin titles and extract year if embedded."""
     title = raw_title.strip()
 
-    # Extract year if at the end e.g. "Title (2014)"
     year = None
-    m = re.search(r'\((\d{4})\)$', title)
+    m = re.search(r'\((\d{4})(?:-\d{4})?\)\s*$', title)
     if m:
         year = int(m.group(1))
         title = title[:m.start()].strip()
 
-    # Strip bracketed metadata like [1080p], [Dual-Audio], [V2], [Movie]
     title = re.sub(r'\[.*?\]', '', title)
-
-    # Strip (Dub), (HD)
-    title = re.sub(r'\((Dub|HD|Anime|Original)\)', '', title, flags=re.IGNORECASE)
-
-    # Strip trailing codec junk
-    title = re.sub(r'[\.\-_](x264|x265|HEVC|DVDrip|BD|1080p|720p).*$', '', title, flags=re.IGNORECASE)
-
-    # Replace dots/underscores with spaces
-    title = title.replace('.', ' ').replace('_', ' ')
-    title = re.sub(r'\s+', ' ', title).strip()
-
+    title = re.sub(r'\((Dub|HD|Anime|Original|Short Film\)?|Season \d+)\)', '', title, flags=re.IGNORECASE)
+    title = re.sub(r'\((\d{4})(?:-\d{4})?\)', '', title)  # leftover year ranges like LOST (2004-2010)
+    title = re.sub(r'\b(Complete Box Set|BRRip|WEBRip|BluRay|ENG Sub|\+)\b.*$', '', title, flags=re.IGNORECASE)
+    title = re.sub(r'[\s\.\-_](x264|x265|HEVC|DVDrip|BD|1080p|720p)\b.*$', '', title, flags=re.IGNORECASE)
+    title = re.sub(r'\s+S\d{1,2}$', '', title)  # "Attack On Titan S2"
+    # dots/underscores between words become spaces, but keep "Dev.D", "E.T.", "Adaptation."
+    if ' ' not in title and (title.count('.') >= 2 or '_' in title) and not re.search(r'\b\w\.\w\.', title):
+        title = title.replace('.', ' ').replace('_', ' ')
+    title = re.sub(r'\s+', ' ', title).strip(' -')
     return title, year
 
 
-def sync_library():
-    print("=" * 60)
-    print("🎬 FilmLog ⟷ Jellyfin Sync")
-    print("=" * 60)
+# Jellyfin name -> ("movie"|"tv", TMDB id), checked by hand 2026-12-17. For names TMDB search gets
+# wrong ("Punch" -> Sucker Punch, "Mom" -> Young Mom) or can't find (anthology parts, odd file names).
+OVERRIDES = {
+    "Punch": ("movie", 91078),                                   # Korean Wandeuki, not Sucker Punch
+    "Mom": ("movie", 404604),                                    # Sridevi, Hindi, not Young Mom
+    "Albert Pinto Ko Gussa Kyun Aata Hai (1980)": ("movie", 87168),  # the 1980/81 original, not the 2019 remake
+    "Beasts Clinging to the Straw": ("movie", 571648),           # TMDB: Beasts Clawing at Straws
+    "Kanchana Seetha - Epic Retelling of the Ramayana (1978)": ("movie", 256641),
+    "Steins;Gate Live Stage Adptation": ("movie", 760827),      # LIVING ADV: Steins;Gate
+    "Walking with the Light": ("movie", 371659),                 # Bokura wa aruku, tada soredake
+    "Bubbles & Stars": ("movie", 651878),                        # parts of Shuruaat Ka Interval (2014)
+    "Final Interval": ("movie", 651878),
+    "The Gatekeeper": ("movie", 651878),
+    "Mulk": ("movie", 526090),                                   # Anubhav Sinha's Hindi film, not the 2018 English short
+    "Amagi Brillant Park": ("tv", 65332),                        # misspelt folder name
+    "TO JENNY I 투 제니- Ep.1": ("tv", 80744),
+    "TO JENNY I 투 제니- Ep.2": ("tv", 80744),
+}
 
-    if not LIBRARY_JSON.exists():
-        print(f"❌ Error: {LIBRARY_JSON} not found!")
-        return
 
-    with open(LIBRARY_JSON) as f:
-        lib_data = json.load(f)
-
-    items = lib_data.get("items", [])
-    print(f"📂 Found {len(items)} items in Jellyfin library.json")
-
-    # Load existing films from DB
+def _ensure_links_table():
     with db.get_connection() as conn:
-        cursor = conn.cursor()
-        cursor.execute("SELECT tmdb_id, lower(title), year FROM films")
-        existing_films = {}
-        for r in cursor.fetchall():
-            existing_films[(r[1].strip(), r[2])] = r[0]
-            existing_films[(r[1].strip(), None)] = r[0]
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS jellyfin_links ("
+            " jellyfin_key TEXT PRIMARY KEY,"   # lower(clean title)|year
+            " tmdb_id INTEGER,"                 # NULL = looked up, no TMDB match
+            " jellyfin_name TEXT,"
+            " linked_at TEXT DEFAULT (datetime('now')))"
+        )
+        conn.commit()
 
-        cursor.execute("SELECT tmdb_id, id, personal_notes, jellyfin_notes, status FROM user_films")
-        user_films = {r[0]: {"row_id": r[1], "notes": r[2], "jellyfin_notes": r[3], "status": r[4]} for r in cursor.fetchall()}
 
-    added_count = 0
-    skipped_count = 0
+def _resolve(title: str, year: int | None, is_series: bool, forced_id: int | None = None) -> dict | None:
+    if forced_id:
+        return tmdb.get_tv_details(forced_id) if is_series else tmdb.get_movie_details(forced_id)
+    search = tmdb.search_tv if is_series else tmdb.search_movies
+    candidates = search(title, year) or (search(title) if year else [])
+    if not candidates:
+        return None
+    match = next((c for c in candidates if year and c.get("year") == year), candidates[0])
+    details = tmdb.get_tv_details(match["tmdb_id"]) if is_series else tmdb.get_movie_details(match["tmdb_id"])
+    return details or match
 
-    print("\n🔍 Checking for new Jellyfin films to add to watchlist...")
+
+def sync_library(dry_run: bool = False):
+    print("=" * 60)
+    print("FilmLog <- Jellyfin sync" + ("  (DRY RUN)" if dry_run else ""))
+    print("=" * 60)
+
+    lib, where = load_library()
+    items = lib.get("items", [])
+    print(f"Jellyfin library: {len(items)} items, exported {lib.get('synced_at')} from {where}")
+
+    _ensure_links_table()
+    with db.get_connection() as conn:
+        by_title = {}
+        film_type = {}
+        for tid, t, y, mt in conn.execute("SELECT tmdb_id, lower(title), year, media_type FROM films"):
+            by_title[(t.strip(), y)] = tid
+            by_title.setdefault((t.strip(), None), tid)
+            film_type[tid] = mt
+        have = {r[0] for r in conn.execute("SELECT DISTINCT tmdb_id FROM user_films")}
+        links = {k: v for k, v in conn.execute("SELECT jellyfin_key, tmdb_id FROM jellyfin_links")}
+
+    added, already, unmatched = [], 0, []
     for item in items:
-        raw_name = item.get("name", "")
-        item_year = item.get("year")
-        if item_year and len(str(item_year)) > 4:
-            # Handle YYYYMMDD style release dates e.g. 20200804
-            item_year = int(str(item_year)[:4])
+        raw = item.get("name", "")
+        y = item.get("year")
+        if y and len(str(y)) > 4:
+            y = int(str(y)[:4])  # YYYYMMDD
+        title, extracted = clean_title(raw)
+        year = y or extracted
+        is_series = item.get("type") == "Series"
+        key = f"{title.lower()}|{year or ''}"
+        forced = OVERRIDES.get(unicodedata.normalize("NFC", raw))  # macOS names can be NFD (Korean!)
+        if forced:
+            is_series = forced[0] == "tv"
 
-        title, extracted_year = clean_title(raw_name)
-        year = item_year or extracted_year
-
-        norm_title = title.lower().strip()
-        tmdb_id = existing_films.get((norm_title, year)) or existing_films.get((norm_title, None))
-
-        if tmdb_id:
-            skipped_count += 1
+        if links.get(key) is not None:         # resolved on an earlier run (even if since deleted)
+            already += 1
+            continue
+        tid = forced[1] if forced else (by_title.get((title.lower(), year)) or by_title.get((title.lower(), None)))
+        if tid and tid in have:
+            already += 1
+            if not dry_run:
+                with db.get_connection() as conn:
+                    conn.execute("INSERT OR REPLACE INTO jellyfin_links (jellyfin_key, tmdb_id, jellyfin_name) VALUES (?,?,?)", (key, tid, raw))
+                    conn.commit()
             continue
 
-        # Look up on TMDB
-        print(f"  ➜ Searching TMDB for: '{title}' ({year or '?'})")
-        candidates = tmdb.search_movies(title, year)
-        if not candidates and year:
-            candidates = tmdb.search_movies(title)
+        if dry_run:
+            added.append(f"{raw}  ->  search TMDB {'TV' if is_series else 'movie'}: '{title}' ({year or '?'})")
+            continue
 
-        match = None
-        if candidates:
-            # Prefer exact year match
-            for c in candidates:
-                if year and c.get("year") == year:
-                    match = c
-                    break
-            if not match:
-                match = candidates[0]
+        match = _resolve(title, year, is_series, forced[1] if forced else None)
+        time.sleep(0.2)
+        if not match:
+            unmatched.append(raw)
+            continue  # not remembered: retried next run (cheap), so a later fix or OVERRIDES entry applies
 
-        if match:
-            # Fetch full details
-            details = tmdb.get_movie_details(match["tmdb_id"])
-            if details:
-                match = details
+        tid = match["tmdb_id"]
+        want_type = "tv" if is_series else "movie"
+        clash = film_type.get(tid) in (("tv",) if want_type == "movie" else ("movie",))
+        if clash:
+            print(f"  ! skipped {raw}: TMDB {want_type} id {tid} collides with an existing {film_type[tid]}")
+            unmatched.append(raw)
+            continue
 
-            db.upsert_film(
-                tmdb_id=match["tmdb_id"],
-                title=match["title"],
-                year=match.get("year"),
-                runtime=match.get("runtime"),
-                language=match.get("language"),
-                country=match.get("country"),
-                poster_url=match.get("poster_url"),
-                tmdb_genres=match.get("genres"),
-                media_type="movie",
-                overview=match.get("overview")
-            )
-
-            # Add to watchlist
-            db.add_user_film(
-                tmdb_id=match["tmdb_id"],
-                status="watchlist",
-                source="jellyfin"
-            )
-
-            existing_films[(norm_title, year)] = match["tmdb_id"]
-            user_films[match["tmdb_id"]] = {"row_id": None, "notes": None, "status": "watchlist"}
-            added_count += 1
-            print(f"     ✓ Added: {match['title']} ({match.get('year')}) [TMDB: {match['tmdb_id']}]")
-            time.sleep(0.2)  # TMDB rate limit friendliness
-        else:
-            print(f"     ⚠ No TMDB match found for: '{title}'")
-
-    print(f"\n✅ Jellyfin library sync complete: {added_count} new films added to watchlist ({skipped_count} already existed).")
-
-    # Step 2: Merge personal comments from film_comments.json
-    if COMMENTS_JSON.exists():
-        print("\n💬 Merging rich comments from film_comments.json...")
-        with open(COMMENTS_JSON) as f:
-            comments_data = json.load(f)
-
-        updated_notes_count = 0
         with db.get_connection() as conn:
-            cursor = conn.cursor()
-            for category, film_dict in comments_data.items():
-                for film_title_raw, comment in film_dict.items():
-                    ctitle, cyear = clean_title(film_title_raw)
-                    cnorm = ctitle.lower().strip()
-
-                    # Find matching film in DB
-                    match_id = existing_films.get((cnorm, cyear)) or existing_films.get((cnorm, None))
-                    if not match_id:
-                        # Fuzzy check
-                        for (db_title, _), tid in existing_films.items():
-                            if db_title == cnorm or cnorm in db_title or db_title in cnorm:
-                                match_id = tid
-                                break
-
-                    if match_id and match_id in user_films:
-                        current_jelly = user_films[match_id].get("jellyfin_notes") or ""
-                        if not current_jelly.strip():
-                            cursor.execute(
-                                "UPDATE user_films SET jellyfin_notes = ? WHERE tmdb_id = ?",
-                                (comment.strip(), match_id)
-                            )
-                            user_films[match_id]["jellyfin_notes"] = comment.strip()
-                            updated_notes_count += 1
-
+            conn.execute("INSERT OR REPLACE INTO jellyfin_links (jellyfin_key, tmdb_id, jellyfin_name) VALUES (?,?,?)", (key, tid, raw))
             conn.commit()
+        if tid in have:                         # different spelling of a film you already have
+            already += 1
+            print(f"  = {raw}  is  {match['title']} ({match.get('year')}), already in FilmLog")
+            continue
 
-        print(f"✅ Merged {updated_notes_count} rich personal comments into FilmLog jellyfin notes!")
+        if tid not in film_type:
+            db.upsert_film(
+                tmdb_id=tid, title=match["title"], year=match.get("year"), runtime=match.get("runtime"),
+                language=match.get("language"), country=match.get("country"),
+                poster_url=match.get("poster_url"), backdrop_url=match.get("backdrop_url"),
+                tmdb_genres=match.get("tmdb_genres"), media_type=want_type, overview=match.get("overview"),
+            )
+            film_type[tid] = want_type
+        db.add_user_film(tmdb_id=tid, status="watchlist", source="jellyfin")
+        have.add(tid)
+        added.append(f"{match['title']} ({match.get('year')})  [from: {raw}]")
+
+    print(f"\n{'Would look up' if dry_run else 'Added to watchlist'}: {len(added)}")
+    for a in added:
+        print("  + " + a)
+    if unmatched:
+        print(f"\nNo TMDB match (fix by hand in the app): {len(unmatched)}")
+        for u in unmatched:
+            print("  ? " + u)
+    print(f"\nAlready in FilmLog: {already}")
+
+    if not dry_run:
+        merge_comments(by_title)
+
+
+def merge_comments(by_title: dict):
+    comments, where = load_comments()
+    n = 0
+    with db.get_connection() as conn:
+        for _cat, film_dict in comments.items():
+            for raw, comment in film_dict.items():
+                if not (comment or "").strip():
+                    continue
+                t, y = clean_title(raw)
+                tid = by_title.get((t.lower(), y)) or by_title.get((t.lower(), None))
+                if not tid:
+                    row = conn.execute("SELECT tmdb_id FROM jellyfin_links WHERE jellyfin_key LIKE ? AND tmdb_id IS NOT NULL",
+                                       (t.lower() + "|%",)).fetchone()
+                    tid = row[0] if row else None
+                if not tid:
+                    continue
+                cur = conn.execute(
+                    "UPDATE user_films SET jellyfin_notes = ? WHERE tmdb_id = ? AND (jellyfin_notes IS NULL OR trim(jellyfin_notes) = '')",
+                    (comment.strip(), tid))
+                n += cur.rowcount
+        conn.commit()
+    print(f"Jellyfin comments added to films that had none: {n}  (from {where})")
 
 
 if __name__ == "__main__":
-    sync_library()
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--dry-run", action="store_true")
+    sync_library(dry_run=ap.parse_args().dry_run)

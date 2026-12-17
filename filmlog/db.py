@@ -178,7 +178,8 @@ def _migrate_jellyfin_comments(conn) -> None:
     """Move Jellyfin-generated descriptions out of personal_notes into jellyfin_notes."""
     from pathlib import Path
     import json
-    comments_path = Path.home() / "Documents" / "Claude Code" / "Jellyfin Mac" / "jellyfin-mac-setup" / "film_comments.json"
+    from filmlog.jellyfin_source import JELLYFIN_DIR
+    comments_path = JELLYFIN_DIR / "film_comments.json"
     if not comments_path.exists():
         return
     try:

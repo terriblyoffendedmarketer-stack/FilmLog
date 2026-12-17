@@ -109,6 +109,11 @@ def search_movies(query: str, year: int | None = None) -> list[dict]:
 
     data = _get("/search/movie", params)
     results = data.get("results", [])
+    if not results:
+        # TMDB quirk: include_adult=false sometimes hides ordinary films too (e.g. Guilty of Romance,
+        # 2011, adult=False, returns nothing). Retry unfiltered and drop only the ones flagged adult.
+        data = _get("/search/movie", {**params, "include_adult": "true"})
+        results = [r for r in data.get("results", []) if not r.get("adult")]
 
     candidates = []
     for r in results:
