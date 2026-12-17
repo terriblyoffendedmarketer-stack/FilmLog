@@ -2,7 +2,10 @@
 <!-- com.filmlog.jellyfinsync — Mac LaunchAgent: runs scripts/auto_sync.sh every hour and at login.
      Install: cp scripts/com.filmlog.jellyfinsync.plist ~/Library/LaunchAgents/ &&
               launchctl load ~/Library/LaunchAgents/com.filmlog.jellyfinsync.plist
-     Log: ~/Library/Logs/filmlog-sync.log. Points INTO the FilmLog folder: don't move/delete it without unloading. -->
+     Log: ~/Library/Logs/filmlog-sync.log.
+     Gotcha: launchd's /bin/bash may not read ~/Documents ("Operation not permitted", macOS privacy). Homebrew
+     python3 already has that permission on this Mac, so it starts bash for us (same as reading-corner,
+     planet-pulse). No WorkingDirectory key either: launchd itself can't enter ~/Documents. Points INTO the FilmLog folder: don't move/delete it without unloading. -->
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
@@ -10,11 +13,10 @@
     <string>com.filmlog.jellyfinsync</string>
     <key>ProgramArguments</key>
     <array>
-        <string>/bin/bash</string>
-        <string>/Users/apple/Documents/Claude Code/FilmLog/scripts/auto_sync.sh</string>
+        <string>/opt/homebrew/bin/python3</string>
+        <string>-c</string>
+        <string>import subprocess,sys; sys.exit(subprocess.call(['/bin/bash', '/Users/apple/Documents/Claude Code/FilmLog/scripts/auto_sync.sh']))</string>
     </array>
-    <key>WorkingDirectory</key>
-    <string>/Users/apple/Documents/Claude Code/FilmLog</string>
     <key>EnvironmentVariables</key>
     <dict>
         <key>PATH</key>
