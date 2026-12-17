@@ -18,7 +18,7 @@
 
 set -u
 cd "$(dirname "$0")/.." || exit 1
-export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:$PATH"
+export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"  # APPEND: prepending hid the Actions python (no dotenv)
 export GIT_NO_AUTOPUSH=1
 WHERE="${FILMLOG_SYNC_WHERE:-mac}"
 PY=.venv/bin/python; [ -x "$PY" ] || PY=python3
