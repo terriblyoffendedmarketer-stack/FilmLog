@@ -43,7 +43,21 @@ def get_connection() -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     conn.execute("PRAGMA journal_mode = WAL")  # safe for concurrent reads
+    from filmlog import web_edits
+    if web_edits.recording():  # owner request on the website: make the edit permanent (see web_edits.py)
+        return web_edits.RecordingConnection(conn)
     return conn
+
+
+def raw_connection() -> sqlite3.Connection:
+    """A plain connection that is never recorded (used to replay stored website edits)."""
+    from filmlog import web_edits
+    was = web_edits.recording()
+    web_edits.set_recording(False)
+    try:
+        return get_connection()
+    finally:
+        web_edits.set_recording(was)
 
 
 # ---------------------------------------------------------------------------

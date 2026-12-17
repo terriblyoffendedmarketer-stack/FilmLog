@@ -2,16 +2,31 @@
 # Usage: python scripts/test_filmlog_e2e.py
 #
 # Gotchas:
-# - DB on Vercel runs in /tmp copy; locally uses root filmlog.db.
+# - Real filmlog.db and the real website-edits store are never touched.
+# - Runs on a THROWAWAY COPY of filmlog.db (temp folder via FILMLOG_DATA_DIR). It used to run on the real one
+#   and every run left a real Gemini-generated Tonight issue behind (14 of them on 2026-11-08).
+# - FILMLOG_DATA_DIR must be set BEFORE importing app/db: db.py fixes DB_PATH at import time.
+# - Needs FILMLOG_PASSWORD (from .env) for the owner steps; GEMINI_API_KEY for test 8 (real API call).
 # - Test client requires session context for visitor/owner verification.
 
 import os
+import shutil
 import sys
+import tempfile
 from pathlib import Path
 
 # Ensure root is in path
 ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(ROOT))
+
+_TMP = Path(tempfile.mkdtemp(prefix="filmlog-e2e-"))
+for _f in ("filmlog.db", "taste_model.md", "taste_log.md"):   # the taste files live next to the DB
+    if (ROOT / _f).exists():
+        shutil.copy2(ROOT / _f, _TMP / _f)
+os.environ["FILMLOG_DATA_DIR"] = str(_TMP)
+# Website-edit recording goes to a temp folder, never the real Vercel Blob store. (Blanking
+# BLOB_READ_WRITE_TOKEN is NOT enough: app.py runs load_dotenv(override=True) and would restore it.)
+os.environ["FILMLOG_EDITS_DIR"] = str(_TMP / "edits")
 
 from app import app
 from filmlog import db
@@ -107,7 +122,7 @@ def run_all_tests():
     # 8. Recommendation Generation & Issue Logging
     print("\n[Test 8] Recommendation generation & issue logging...")
     r_gen = client.post("/tonight/generate", data={
-        "owner_password": "8544",
+        "owner_password": os.getenv("FILMLOG_PASSWORD", ""),
         "watch_context": "solo",
         "free_text": "intense psychological thriller with moody lighting"
     })
@@ -238,4 +253,7 @@ def run_all_tests():
     print("=" * 60)
 
 if __name__ == "__main__":
-    run_all_tests()
+    try:
+        run_all_tests()
+    finally:
+        shutil.rmtree(_TMP, ignore_errors=True)

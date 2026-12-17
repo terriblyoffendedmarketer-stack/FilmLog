@@ -28,8 +28,10 @@ load_dotenv(override=True)
 
 app = Flask(__name__)
 _secret_seed = os.getenv("FLASK_SECRET_KEY")
+# The owner password comes ONLY from FILMLOG_PASSWORD (.env locally, Vercel env in production). The value is
+# written down in ~/Documents/Claude Code/.secrets/passwords.md, never in this public repo.
 if not _secret_seed:
-    _pwd = os.getenv("FILMLOG_PASSWORD", "8544")
+    _pwd = os.getenv("FILMLOG_PASSWORD", "")
     _secret_seed = hashlib.sha256((_pwd + "-filmlog-static-salt-2026").encode()).hexdigest()
 app.secret_key = _secret_seed
 app.permanent_session_lifetime = 60 * 60 * 24 * 365  # 1 year
@@ -71,7 +73,7 @@ def _is_owner() -> bool:
         return True
     try:
         header_pwd = request.headers.get("X-Owner-Password", "").strip() if request else ""
-        correct = os.getenv("FILMLOG_PASSWORD", "8544")
+        correct = os.getenv("FILMLOG_PASSWORD", "")
         if header_pwd and header_pwd == correct:
             session["owner"] = True
             return True
@@ -85,6 +87,22 @@ def _set_visitor_flag():
     """Set visitor mode flag. Visitors can interact — their changes go to localStorage."""
     from flask import g
     g.visitor_mode = not _is_owner()
+
+
+@app.before_request
+def _web_edits_start():
+    """Owner edits on the website are stored permanently (filmlog/web_edits.py); also pick up
+    edits saved by other server instances before showing anything."""
+    from filmlog import web_edits
+    web_edits.set_recording(False)
+    web_edits.refresh(db.raw_connection)
+    web_edits.set_recording(_is_owner())
+
+
+@app.teardown_request
+def _web_edits_stop(exc=None):
+    from filmlog import web_edits
+    web_edits.set_recording(False)
 
 
 @app.context_processor
@@ -1016,7 +1034,7 @@ def tonight_generate():
             or request.headers.get("X-Owner-Password", "").strip()
         )
         visitor_key = (request.headers.get("X-Gemini-Key") or request.form.get("visitor_gemini_key", "")).strip()
-        is_owner_auth = session.get("owner", False) or (owner_pwd and owner_pwd == os.getenv("FILMLOG_PASSWORD", "8544"))
+        is_owner_auth = session.get("owner", False) or (owner_pwd and owner_pwd == os.getenv("FILMLOG_PASSWORD", ""))
 
         if is_owner_auth:
             session["owner"] = True

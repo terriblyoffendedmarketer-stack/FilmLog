@@ -1,5 +1,6 @@
 #!/bin/bash
-# auto_sync.sh — Unattended Jellyfin -> FilmLog sync, then keeps GitHub in step: pull, sync, commit filmlog.db, push.
+# auto_sync.sh — Unattended FilmLog sync, keeps GitHub in step: pull, fold in website edits (apply_web_edits.py),
+#   add new Jellyfin films (sync_jellyfin.py), commit filmlog.db, push.
 # Runs in two places, same script:
 #   - Mac: LaunchAgent com.filmlog.jellyfinsync (scripts/com.filmlog.jellyfinsync.plist), every hour + at login.
 #   - GitHub Actions: .github/workflows/jellyfin-sync.yml, daily, the fallback when the Mac is off.
@@ -71,6 +72,15 @@ for attempt in 1 2 3; do
         alert "Could not pull FilmLog from GitHub. Needs a manual look."
         exit 1
     fi
+    # Website edits first (they were made on the copy that matches GitHub main), then new Jellyfin films.
+    full=""; [ "$WHERE" = "github" ] && full="--full"   # daily full check; hourly Mac uses the cheap marker
+    wout=$("$PY" scripts/apply_web_edits.py $full 2>&1); wcode=$?
+    echo "$wout" | grep -E '^WEBEDITS|FAILED' | sed "s/^/  /"
+    if [ $wcode -ne 0 ]; then
+        echo "$wout" | tail -10
+        alert "Some website edits could not be applied. They are kept safely; needs a manual look."
+    fi
+    webn=$(echo "$wout" | sed -n 's/^WEBEDITS applied=\([0-9]*\).*/\1/p')
     out=$("$PY" scripts/sync_jellyfin.py 2>&1); code=$?
     echo "$out" | grep -E '^\s+[+~?=!-]|^RESULT|^Jellyfin library|TMDB not reachable' | sed "s/^/  /"
     if [ $code -ne 0 ] && [ $code -ne 2 ]; then
@@ -83,9 +93,9 @@ for attempt in 1 2 3; do
 
     added=$(echo "$out" | sed -n 's/^RESULT added=\([0-9]*\).*/\1/p')
     git add filmlog.db
-    git commit -q -m "Jellyfin sync: ${added:-0} new film(s) ($WHERE)" -m "Automatic run of scripts/auto_sync.sh."
+    git commit -q -m "Sync: ${webn:-0} website edit(s), ${added:-0} new Jellyfin film(s) ($WHERE)" -m "Automatic run of scripts/auto_sync.sh."
     if git push -q origin main 2>/dev/null; then
-        log "pushed: ${added:-0} new film(s)"; exit 0
+        log "pushed: ${webn:-0} website edit(s), ${added:-0} new film(s)"; exit 0
     fi
     log "push rejected (GitHub moved on), redoing the sync on top of it (try $attempt)"
     git reset -q --soft HEAD~1 && git restore -q --staged filmlog.db && git checkout -q -- filmlog.db

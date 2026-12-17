@@ -84,8 +84,15 @@ OVERRIDES = {
     "The Gatekeeper": ("movie", 651878),
     "Mulk": ("movie", 526090),                                   # Anubhav Sinha's Hindi film, not the 2018 English short
     "Amagi Brillant Park": ("tv", 65332),                        # misspelt folder name
+    "Review Notebook of My Embarrassing Days": ("tv", 256938),  # a 2018 web series on TMDB, one file here
     "TO JENNY I 투 제니- Ep.1": ("tv", 80744),
     "TO JENNY I 투 제니- Ep.2": ("tv", 80744),
+}
+
+
+# Jellyfin titles that are NOT on TMDB at all: stay Jellyfin-only, never looked up or reported.
+NOT_ON_TMDB = {
+    "Action Drama Cut (Kannada)",   # PSBT short documentary (checked 2026-12-17)
 }
 
 
@@ -172,6 +179,9 @@ def sync_library(dry_run: bool = False):
         year = y or extracted
         is_series = item.get("type") == "Series"
         key = f"{title.lower()}|{year or ''}"
+        if unicodedata.normalize("NFC", raw) in NOT_ON_TMDB:
+            already += 1
+            continue
         forced = OVERRIDES.get(unicodedata.normalize("NFC", raw))  # macOS names can be NFD (Korean!)
         if forced:
             is_series = forced[0] == "tv"

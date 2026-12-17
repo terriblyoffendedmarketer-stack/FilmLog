@@ -4,3 +4,4 @@ click>=8.1.0
 flask>=3.0.0
 gunicorn>=21.2.0
 markdown>=3.5.0
+vercel-blob>=0.6.5,<0.7.0

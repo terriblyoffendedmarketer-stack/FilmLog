@@ -12,3 +12,5 @@ build/
 .venv/
 venv/
 drive_snapshot_*.txt
+.vercel
+.env*

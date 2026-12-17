@@ -5,7 +5,7 @@
 - **In Progress:** Jellyfin -> FilmLog unified + AUTOMATIC (2026-12-17): reads the LIVE `~/jellyfin-mac-setup` (GitHub copy as fallback) via `filmlog/jellyfin_source.py`; 70 new films added, 31 duplicates + 6 wrong matches fixed
 - **What's Next:** Jellyfin artwork export DONE 2026-11-11 (2,186 images added, verified add-only with `scripts/verify_drive_snapshot.py`, 0 truncated). Leftover: No One Killed Jessica on the drive has no subtitles since the user replaced the file. Then GitHub commit poller for web-generated notes
 - **Known issues:** `scripts/test_filmlog_e2e.py` generates a REAL issue via Gemini and leaves it in `filmlog.db` — delete it after running. `public/style.css` is a stale orphan (the served file is `public/static/style.css`, a copy of `static/style.css`).
-- **Live URL:** https://film-log-tau.vercel.app/ (Owner password: `8544`)
+- **Live URL:** https://film-log-tau.vercel.app/ (owner password: see `~/Documents/Claude Code/.secrets/passwords.md`, never in this public repo)
 - **Active AI:** Google Gemini API (REST, $0/month, BYOK + server fallback)
 
 ---
@@ -86,7 +86,7 @@ blurred wash — never the cover again. Hero = `films_referenced[0]`, matched by
 ### Environment Variables (.env / Vercel Settings)
 - `GEMINI_API_KEY`: Google Gemini API key
 - `TMDB_API_KEY`: TMDB v3 API key
-- `FILMLOG_PASSWORD`: Owner password (`8544`)
+- `FILMLOG_PASSWORD`: Owner password (value in `~/Documents/Claude Code/.secrets/passwords.md`; no default in code)
 - `FLASK_SECRET_KEY`: Random 32-char session encryption string
 
 ---
@@ -98,7 +98,7 @@ blurred wash — never the cover again. Hero = `films_referenced[0]`, matched by
    - **Film Detail (`/films/<id>`):** Direct editing of personal thoughts, ratings (1-5★), and status.
    - **Journal (`/journal`):** Long-form rants, essays, or specific movie reflections.
 2. **Saving:**
-   - Log in with password `8544` at `/login` (or Settings). Notes save to `user_films.personal_notes` and `journals` in the database.
+   - Log in with the owner password at `/login` (or Settings). Notes save to `user_films.personal_notes` and `journals` in the database.
    - In visitor mode (unauthenticated), notes persist in browser `localStorage`.
 3. **Parsing & Brain Synthesis:**
    - Sentiment signals are scanned: anti-signals ("dogshit", "boring") get negative weight (-2.0), loved signals ("masterpiece", "GOAT", 5★) get 3.0 weight.
