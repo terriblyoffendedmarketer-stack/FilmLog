@@ -1,0 +1,38 @@
+# jellyfin-sync.yml — GitHub-side fallback for the Jellyfin -> FilmLog sync (the Mac runs it hourly; this runs daily
+# so new films still arrive when the Mac is off). Same script as the Mac: scripts/auto_sync.sh. It reads the Jellyfin
+# list from the jellyfin-mac-setup repo on GitHub, adds new films, commits filmlog.db; the push redeploys Vercel.
+# Needs repo secret TMDB_API_KEY. Run by hand: Actions tab -> "Jellyfin sync" -> Run workflow.
+#
+# Gotchas:
+# - GitHub pauses scheduled workflows in a repo with no commits for 60 days. Any FilmLog commit (including the Mac's
+#   automatic ones) resets that; if it ever pauses, GitHub emails and one click re-enables it.
+# - fetch-depth must be > 1 so `git pull --rebase` works if the Mac pushes during the run.
+name: Jellyfin sync
+on:
+  schedule:
+    - cron: "30 3 * * *"   # 09:00 India time
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: jellyfin-sync
+  cancel-in-progress: false
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 20
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q -r requirements.txt
+      - run: |
+          git config user.name "filmlog-sync[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+      - run: bash scripts/auto_sync.sh
+        env:
+          TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
+          FILMLOG_SYNC_WHERE: github

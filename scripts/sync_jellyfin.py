@@ -4,7 +4,8 @@
 #   cd ~/Documents/"Claude Code"/FilmLog
 #   .venv/bin/python scripts/sync_jellyfin.py            # do it
 #   .venv/bin/python scripts/sync_jellyfin.py --dry-run  # only list what would be added
-#   Then commit + push filmlog.db: the live Vercel app redeploys from GitHub main.
+#   Normally run unattended by scripts/auto_sync.sh (Mac hourly + GitHub Actions daily), which commits
+#   and pushes filmlog.db; the live Vercel app redeploys from GitHub main. Exit code 2 = TMDB unreachable.
 #
 # Requires: TMDB_API_KEY in .env. Jellyfin data comes from filmlog/jellyfin_source.py
 #   (~/jellyfin-mac-setup, the live folder its LaunchAgent updates every 5 min; GitHub copy as fallback).
@@ -161,6 +162,7 @@ def sync_library(dry_run: bool = False):
             wanted.add(int(it["tmdb_id"]))
 
     added, already, unmatched, repointed = [], 0, [], []
+    failed = False
     for item in items:
         raw = item.get("name", "")
         y = item.get("year")
@@ -198,7 +200,12 @@ def sync_library(dry_run: bool = False):
             added.append(f"{raw}  ->  search TMDB {'TV' if is_series else 'movie'}: '{title}' ({year or '?'})")
             continue
 
-        match = _resolve(title, year, is_series, known_id)
+        try:
+            match = _resolve(title, year, is_series, known_id)
+        except Exception as e:                  # offline / TMDB down: stop cleanly, next run picks it up
+            print(f"  ! TMDB not reachable ({type(e).__name__}: {e}); stopping, will retry next run")
+            failed = True
+            break
         time.sleep(0.2)
         if not match:
             unmatched.append(raw)
@@ -247,6 +254,8 @@ def sync_library(dry_run: bool = False):
 
     if not dry_run:
         merge_comments(by_title)
+    print(f"RESULT added={len(added)} repointed={len(repointed)} failed={int(failed)}")  # read by auto_sync.sh
+    return 2 if failed else 0
 
 
 def merge_comments(by_title: dict):
@@ -276,4 +285,4 @@ def merge_comments(by_title: dict):
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--dry-run", action="store_true")
-    sync_library(dry_run=ap.parse_args().dry_run)
+    sys.exit(sync_library(dry_run=ap.parse_args().dry_run))

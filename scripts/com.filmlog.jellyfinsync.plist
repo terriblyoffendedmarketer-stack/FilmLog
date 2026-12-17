@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- com.filmlog.jellyfinsync — Mac LaunchAgent: runs scripts/auto_sync.sh every hour and at login.
+     Install: cp scripts/com.filmlog.jellyfinsync.plist ~/Library/LaunchAgents/ &&
+              launchctl load ~/Library/LaunchAgents/com.filmlog.jellyfinsync.plist
+     Log: ~/Library/Logs/filmlog-sync.log. Points INTO the FilmLog folder: don't move/delete it without unloading. -->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.filmlog.jellyfinsync</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/bin/bash</string>
+        <string>/Users/apple/Documents/Claude Code/FilmLog/scripts/auto_sync.sh</string>
+    </array>
+    <key>WorkingDirectory</key>
+    <string>/Users/apple/Documents/Claude Code/FilmLog</string>
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+        <key>HOME</key>
+        <string>/Users/apple</string>
+        <key>FILMLOG_SYNC_WHERE</key>
+        <string>mac</string>
+    </dict>
+    <key>StartInterval</key>
+    <integer>3600</integer>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>StandardOutPath</key>
+    <string>/Users/apple/Library/Logs/filmlog-sync.log</string>
+    <key>StandardErrorPath</key>
+    <string>/Users/apple/Library/Logs/filmlog-sync.log</string>
+</dict>
+</plist>
