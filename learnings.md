@@ -49,3 +49,6 @@
 - Mac LaunchAgent: 'Operation not permitted' on a script in ~/Documents | macOS privacy blocks launchd's /bin/bash (and WorkingDirectory) in Documents | start via /opt/homebrew/bin/python3 -c subprocess.call(['/bin/bash', ...]), no WorkingDirectory
 - GitHub Actions: No module named 'dotenv' | auto_sync.sh PREPENDED /usr/bin to PATH, hiding setup-python's python | append extra dirs to PATH instead
 - Binary filmlog.db can't be git-merged | Mac + Actions may both push | auto_sync discards only its own repeatable sync commit on a rejected push and re-runs; local edits pushed first, never discarded
+- Owner notes on the website vanished | Vercel works on a /tmp copy of filmlog.db, wiped on recycle/redeploy | web_edits.py uploads each owner write batch to Vercel Blob before commit; every copy + the Mac replay them
+- Replayed INSERTs got different ids on different copies | autoincrement depends on each copy's rows (Jellyfin sync adds rows) | re-id new rows to a time-based id right after INSERT, recorded as UPDATE ... WHERE rowid=last_insert_rowid()
+- e2e test left real Tonight issues | ran on the real filmlog.db; setting BLOB_READ_WRITE_TOKEN='' doesn't help because app.py load_dotenv(override=True) restores it | temp DB copy via FILMLOG_DATA_DIR + FILMLOG_EDITS_DIR temp folder

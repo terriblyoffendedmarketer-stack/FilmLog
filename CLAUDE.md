@@ -1,10 +1,11 @@
 # Filmlog — Personal Taste Engine for Films
 
 ## Status
-- **Current Phase:** Phase 6 — Enrich "Haven't Seen This" Failsafe, In-Place Film Inspector, Spacious Thematic Knowledge Graph & Issue Generation 500 Diagnostics Fixed
-- **In Progress:** Jellyfin -> FilmLog unified + AUTOMATIC (2026-12-17): reads the LIVE `~/jellyfin-mac-setup` (GitHub copy as fallback) via `filmlog/jellyfin_source.py`; 70 new films added, 31 duplicates + 6 wrong matches fixed
-- **What's Next:** Jellyfin artwork export DONE 2026-11-11 (2,186 images added, verified add-only with `scripts/verify_drive_snapshot.py`, 0 truncated). Leftover: No One Killed Jessica on the drive has no subtitles since the user replaced the file. Then GitHub commit poller for web-generated notes
-- **Known issues:** `scripts/test_filmlog_e2e.py` generates a REAL issue via Gemini and leaves it in `filmlog.db` — delete it after running. `public/style.css` is a stale orphan (the served file is `public/static/style.css`, a copy of `static/style.css`).
+- **Current Phase:** Phase 7 — web edits + Jellyfin sync flow to GitHub automatically (2026-12-17, working + tested live)
+- **Done 2026-12-17:** website owner edits are permanent (`filmlog/web_edits.py`: Vercel Blob store `filmlog-edits`, merged
+  into filmlog.db by `scripts/auto_sync.sh`); Jellyfin sync automatic (Mac hourly + GitHub daily); passwords out of the repo.
+- **What's Next:** nothing pending. Optional: Mom + Shahid need Identify IN JELLYFIN (OVERRIDES cover FilmLog meanwhile).
+- **Known issues:** web ids for new rows are ~1.7e15 (time-based, on purpose). Visitor (non-owner) writes stay temporary.
 - **Live URL:** https://film-log-tau.vercel.app/ (owner password: see `~/Documents/Claude Code/.secrets/passwords.md`, never in this public repo)
 - **Active AI:** Google Gemini API (REST, $0/month, BYOK + server fallback)
 
@@ -31,16 +32,19 @@
 - `filmlog/recommend.py` — Magazine editorial recommendation generator & anti-fatigue cooldowns
 - `filmlog/attributes.py` — Taste attribute extraction via Gemini
 - `filmlog/tmdb.py` — TMDB metadata and poster resolver
+- `filmlog/web_edits.py` — Records owner writes on the website into Vercel Blob; replays them on every server copy
 - `filmlog/jellyfin_source.py` — THE one place that says where Jellyfin data (library.json, film_comments.json) is read from
 - `filmlog/images.py` — Artwork curation: ranks TMDB stills/posters (textless first), drops near-duplicates (offline; needs Pillow+numpy)
 - `film_images` table — curated artwork per film (backdrop/poster/logo, rank 0 = best); films.backdrop_url = cover, secondary_backdrop_url = a DIFFERENT still (or NULL), alt_poster_url = a different poster
 - `filmlog.db` — SQLite database with 137 watched and 897 watchlist films
 - `public/` & `static/` — CSS, `visitor.js`, `manifest.json`, `sw.js`, and PWA icons
 - `scripts/sync_jellyfin.py` — Adds new Jellyfin titles to the watchlist (add-only; `--dry-run`), merges Jellyfin comments; hand-checked `OVERRIDES`; `jellyfin_links` table remembers matches
+- `scripts/apply_web_edits.py` — Folds stored website edits into filmlog.db (`--full` = list all; default reads a cheap marker)
+- `scripts/test_web_edits.py` — Two-server-copies + merge test for web edits (temp copies only)
 - `scripts/auto_sync.sh` — Unattended pull -> sync -> commit -> push (Mac + GitHub Actions); `scripts/com.filmlog.jellyfinsync.plist` = its Mac LaunchAgent
 - `.github/workflows/jellyfin-sync.yml` — Daily GitHub-side fallback run of auto_sync.sh
 - `scripts/backfill_genres.py` — Fills missing TMDB genres/runtime/overview (never overwrites)
-- `scripts/test_filmlog_e2e.py` — Comprehensive end-to-end verification test suite
+- `scripts/test_filmlog_e2e.py` — End-to-end test suite (runs on a temp DB copy; test 8 makes a real Gemini call)
 - `scripts/curate_film_images.py` — Backfills curated artwork for every film (resumable; commit filmlog.db after)
 - `scripts/verify_drive_snapshot.py` — Proves a drive job only added files (diff vs a size/mtime snapshot, opens every new image)
 - `scripts/export_jellyfin_artwork.py` — Writes poster/backdrops/landscape/logo into each movie folder for Jellyfin (dry run by default)
@@ -88,6 +92,7 @@ blurred wash — never the cover again. Hero = `films_referenced[0]`, matched by
 - `TMDB_API_KEY`: TMDB v3 API key
 - `FILMLOG_PASSWORD`: Owner password (value in `~/Documents/Claude Code/.secrets/passwords.md`; no default in code)
 - `FLASK_SECRET_KEY`: Random 32-char session encryption string
+- `BLOB_READ_WRITE_TOKEN`: Vercel Blob store `filmlog-edits` (website edits). In .env, Vercel env, GitHub secret
 
 ---
 
