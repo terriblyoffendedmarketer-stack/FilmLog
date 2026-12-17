@@ -10,7 +10,10 @@
 #   (~/jellyfin-mac-setup, the live folder its LaunchAgent updates every 5 min; GitHub copy as fallback).
 #
 # Rules:
-#   - Never changes a film you already have (watched stays watched, notes untouched). Only adds.
+#   - TMDB id priority: OVERRIDES (hand-checked) > Jellyfin's own id (library.json "tmdb_id", set by
+#     Identify) > title search. So fixing a match with Jellyfin's Identify button reaches FilmLog here.
+#   - Never changes a film you already have (watched stays watched, notes untouched). When Jellyfin
+#     re-identifies a title, the old entry is removed ONLY if it is an untouched auto-import.
 #   - Every Jellyfin title it has resolved once is remembered in the jellyfin_links table, so a film
 #     you later delete from FilmLog is not re-added, and differently-spelled titles skip TMDB next time.
 #
@@ -68,7 +71,8 @@ def clean_title(raw_title: str) -> tuple[str, int | None]:
 # wrong ("Punch" -> Sucker Punch, "Mom" -> Young Mom) or can't find (anthology parts, odd file names).
 OVERRIDES = {
     "Punch": ("movie", 91078),                                   # Korean Wandeuki, not Sucker Punch
-    "Mom": ("movie", 404604),                                    # Sridevi, Hindi, not Young Mom
+    "Mom": ("movie", 404604),                                    # Sridevi, Hindi, not Young Mom (Jellyfin: Secret Superstar, needs Identify)
+    "Shahid": ("movie", 128206),                                 # Hansal Mehta 2013 (Jellyfin: 2024 German doc, needs Identify)
     "Albert Pinto Ko Gussa Kyun Aata Hai (1980)": ("movie", 87168),  # the 1980/81 original, not the 2019 remake
     "Beasts Clinging to the Straw": ("movie", 571648),           # TMDB: Beasts Clawing at Straws
     "Kanchana Seetha - Epic Retelling of the Ramayana (1978)": ("movie", 256641),
@@ -108,6 +112,25 @@ def _resolve(title: str, year: int | None, is_series: bool, forced_id: int | Non
     return details or match
 
 
+def _retire(old_tid: int, wanted: set):
+    """Old match was wrong. Remove its FilmLog entry only if it is an untouched auto-import; else keep it."""
+    if old_tid in wanted:
+        return
+    with db.get_connection() as conn:
+        rows = conn.execute("SELECT id, status, source, personal_notes, rating, hall_of_fame, jellyfin_notes FROM user_films"
+                            " WHERE tmdb_id = ?", (old_tid,)).fetchall()
+        untouched = rows and all(
+            r[1] == "watchlist" and r[2] in ("jellyfin", "harddrive_import") and r[4] is None and not r[5]
+            and (r[3] or "").strip() in ("", "On hard drive.") for r in rows)
+        if untouched:
+            conn.execute("DELETE FROM user_films WHERE tmdb_id = ?", (old_tid,))
+            print(f"  - removed wrong auto-added entry {old_tid}")
+        elif rows:
+            print(f"  · kept {old_tid}: it has your notes/rating or came from your own lists")
+        conn.execute("DELETE FROM jellyfin_links WHERE tmdb_id = ?", (old_tid,))
+        conn.commit()
+
+
 def sync_library(dry_run: bool = False):
     print("=" * 60)
     print("FilmLog <- Jellyfin sync" + ("  (DRY RUN)" if dry_run else ""))
@@ -128,7 +151,16 @@ def sync_library(dry_run: bool = False):
         have = {r[0] for r in conn.execute("SELECT DISTINCT tmdb_id FROM user_films")}
         links = {k: v for k, v in conn.execute("SELECT jellyfin_key, tmdb_id FROM jellyfin_links")}
 
-    added, already, unmatched = [], 0, []
+    # Every TMDB id this library points at (Jellyfin's own ids + OVERRIDES): never retire one of these.
+    wanted = set()
+    for it in items:
+        f = OVERRIDES.get(unicodedata.normalize("NFC", it.get("name", "")))
+        if f:
+            wanted.add(f[1])
+        elif it.get("tmdb_id"):
+            wanted.add(int(it["tmdb_id"]))
+
+    added, already, unmatched, repointed = [], 0, [], []
     for item in items:
         raw = item.get("name", "")
         y = item.get("year")
@@ -141,11 +173,19 @@ def sync_library(dry_run: bool = False):
         forced = OVERRIDES.get(unicodedata.normalize("NFC", raw))  # macOS names can be NFD (Korean!)
         if forced:
             is_series = forced[0] == "tv"
+        # Hand-checked OVERRIDES beat Jellyfin (it can be wrong until you press Identify), Jellyfin beats guessing.
+        known_id = forced[1] if forced else (int(item["tmdb_id"]) if item.get("tmdb_id") else None)
 
-        if links.get(key) is not None:         # resolved on an earlier run (even if since deleted)
-            already += 1
+        linked = links.get(key)
+        if linked is not None and (known_id is None or linked == known_id):
+            already += 1                       # resolved on an earlier run (even if since deleted)
             continue
-        tid = forced[1] if forced else (by_title.get((title.lower(), year)) or by_title.get((title.lower(), None)))
+        if linked is not None:                 # Jellyfin / OVERRIDES now say it is a different film
+            repointed.append((raw, linked, known_id))
+            if not dry_run:
+                _retire(linked, wanted)
+
+        tid = known_id or by_title.get((title.lower(), year)) or by_title.get((title.lower(), None))
         if tid and tid in have:
             already += 1
             if not dry_run:
@@ -158,7 +198,7 @@ def sync_library(dry_run: bool = False):
             added.append(f"{raw}  ->  search TMDB {'TV' if is_series else 'movie'}: '{title}' ({year or '?'})")
             continue
 
-        match = _resolve(title, year, is_series, forced[1] if forced else None)
+        match = _resolve(title, year, is_series, known_id)
         time.sleep(0.2)
         if not match:
             unmatched.append(raw)
@@ -192,6 +232,10 @@ def sync_library(dry_run: bool = False):
         have.add(tid)
         added.append(f"{match['title']} ({match.get('year')})  [from: {raw}]")
 
+    if repointed:
+        print(f"\nRe-identified (Jellyfin's TMDB id or OVERRIDES differ from the old match): {len(repointed)}")
+        for raw, a, b in repointed:
+            print(f"  ~ {raw}: {a} -> {b}")
     print(f"\n{'Would look up' if dry_run else 'Added to watchlist'}: {len(added)}")
     for a in added:
         print("  + " + a)

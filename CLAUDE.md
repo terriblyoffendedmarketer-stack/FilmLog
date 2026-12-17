@@ -69,7 +69,9 @@ uv pip install pillow numpy
 ### How the pieces connect (one direction each, nothing writes back)
 Jellyfin -> `~/jellyfin-mac-setup/library.json` (LaunchAgent every 5 min, pushed to GitHub `jellyfin-mac-setup`,
 also builds the Film Library page) -> `scripts/sync_jellyfin.py` (run by hand) -> `filmlog.db` -> push to GitHub
-`FilmLog` main -> Vercel auto-deploys the live app. `~/Documents/Claude Code/Jellyfin Mac/jellyfin-mac-setup` is an
+`FilmLog` main -> Vercel auto-deploys the live app. TMDB ids: `OVERRIDES` in sync_jellyfin.py > Jellyfin's own id (`tmdb_id` in library.json, set by
+Identify) > title search, so an Identify fix reaches FilmLog on the next sync. Mom + Shahid are still wrong IN
+JELLYFIN (OVERRIDES hold them). `~/Documents/Claude Code/Jellyfin Mac/jellyfin-mac-setup` is an
 OLD clone: never read from it. Notes written on the live site stay in Vercel's /tmp and are lost (Phase 7).
 
 ### How issue images are chosen
