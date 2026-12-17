@@ -46,3 +46,6 @@
 - TMDB search returns nothing for normal films (Guilty of Romance) | include_adult=false over-filters | retry with include_adult=true and drop results flagged adult
 - Override for Korean title never matched | macOS file names are Unicode NFD | unicodedata.normalize('NFC') before dict lookups
 - Identify fixes in Jellyfin never reached FilmLog | library.json had no TMDB id, FilmLog guessed by title | sync-library.sh exports ProviderIds.Tmdb as tmdb_id; sync trusts it (OVERRIDES first)
+- Mac LaunchAgent: 'Operation not permitted' on a script in ~/Documents | macOS privacy blocks launchd's /bin/bash (and WorkingDirectory) in Documents | start via /opt/homebrew/bin/python3 -c subprocess.call(['/bin/bash', ...]), no WorkingDirectory
+- GitHub Actions: No module named 'dotenv' | auto_sync.sh PREPENDED /usr/bin to PATH, hiding setup-python's python | append extra dirs to PATH instead
+- Binary filmlog.db can't be git-merged | Mac + Actions may both push | auto_sync discards only its own repeatable sync commit on a rejected push and re-runs; local edits pushed first, never discarded

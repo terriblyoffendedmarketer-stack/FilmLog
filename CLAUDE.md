@@ -2,7 +2,7 @@
 
 ## Status
 - **Current Phase:** Phase 6 — Enrich "Haven't Seen This" Failsafe, In-Place Film Inspector, Spacious Thematic Knowledge Graph & Issue Generation 500 Diagnostics Fixed
-- **In Progress:** Jellyfin -> FilmLog unified (2026-12-17): reads the LIVE `~/jellyfin-mac-setup` (GitHub copy as fallback) via `filmlog/jellyfin_source.py`; 70 new films added, 31 duplicates + 6 wrong matches fixed
+- **In Progress:** Jellyfin -> FilmLog unified + AUTOMATIC (2026-12-17): reads the LIVE `~/jellyfin-mac-setup` (GitHub copy as fallback) via `filmlog/jellyfin_source.py`; 70 new films added, 31 duplicates + 6 wrong matches fixed
 - **What's Next:** Jellyfin artwork export DONE 2026-11-11 (2,186 images added, verified add-only with `scripts/verify_drive_snapshot.py`, 0 truncated). Leftover: No One Killed Jessica on the drive has no subtitles since the user replaced the file. Then GitHub commit poller for web-generated notes
 - **Known issues:** `scripts/test_filmlog_e2e.py` generates a REAL issue via Gemini and leaves it in `filmlog.db` — delete it after running. `public/style.css` is a stale orphan (the served file is `public/static/style.css`, a copy of `static/style.css`).
 - **Live URL:** https://film-log-tau.vercel.app/ (Owner password: `8544`)
@@ -37,6 +37,8 @@
 - `filmlog.db` — SQLite database with 137 watched and 897 watchlist films
 - `public/` & `static/` — CSS, `visitor.js`, `manifest.json`, `sw.js`, and PWA icons
 - `scripts/sync_jellyfin.py` — Adds new Jellyfin titles to the watchlist (add-only; `--dry-run`), merges Jellyfin comments; hand-checked `OVERRIDES`; `jellyfin_links` table remembers matches
+- `scripts/auto_sync.sh` — Unattended pull -> sync -> commit -> push (Mac + GitHub Actions); `scripts/com.filmlog.jellyfinsync.plist` = its Mac LaunchAgent
+- `.github/workflows/jellyfin-sync.yml` — Daily GitHub-side fallback run of auto_sync.sh
 - `scripts/backfill_genres.py` — Fills missing TMDB genres/runtime/overview (never overwrites)
 - `scripts/test_filmlog_e2e.py` — Comprehensive end-to-end verification test suite
 - `scripts/curate_film_images.py` — Backfills curated artwork for every film (resumable; commit filmlog.db after)
@@ -68,8 +70,10 @@ uv pip install pillow numpy
 
 ### How the pieces connect (one direction each, nothing writes back)
 Jellyfin -> `~/jellyfin-mac-setup/library.json` (LaunchAgent every 5 min, pushed to GitHub `jellyfin-mac-setup`,
-also builds the Film Library page) -> `scripts/sync_jellyfin.py` (run by hand) -> `filmlog.db` -> push to GitHub
-`FilmLog` main -> Vercel auto-deploys the live app. TMDB ids: `OVERRIDES` in sync_jellyfin.py > Jellyfin's own id (`tmdb_id` in library.json, set by
+also builds the Film Library page) -> `scripts/auto_sync.sh` -> `scripts/sync_jellyfin.py` -> `filmlog.db` -> push to
+GitHub `FilmLog` main -> Vercel auto-deploys. AUTOMATIC: Mac LaunchAgent `com.filmlog.jellyfinsync` hourly (log
+`~/Library/Logs/filmlog-sync.log`) + GitHub Actions `jellyfin-sync.yml` daily 09:00 IST (secret TMDB_API_KEY) when
+the Mac is off. A "needs a manual look" notification = local DB edits clash with GitHub (nothing discarded). TMDB ids: `OVERRIDES` in sync_jellyfin.py > Jellyfin's own id (`tmdb_id` in library.json, set by
 Identify) > title search, so an Identify fix reaches FilmLog on the next sync. Mom + Shahid are still wrong IN
 JELLYFIN (OVERRIDES hold them). `~/Documents/Claude Code/Jellyfin Mac/jellyfin-mac-setup` is an
 OLD clone: never read from it. Notes written on the live site stay in Vercel's /tmp and are lost (Phase 7).
