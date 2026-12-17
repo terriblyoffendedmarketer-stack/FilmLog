@@ -72,8 +72,6 @@ def clean_title(raw_title: str) -> tuple[str, int | None]:
 # wrong ("Punch" -> Sucker Punch, "Mom" -> Young Mom) or can't find (anthology parts, odd file names).
 OVERRIDES = {
     "Punch": ("movie", 91078),                                   # Korean Wandeuki, not Sucker Punch
-    "Mom": ("movie", 404604),                                    # Sridevi, Hindi, not Young Mom (Jellyfin: Secret Superstar, needs Identify)
-    "Shahid": ("movie", 128206),                                 # Hansal Mehta 2013 (Jellyfin: 2024 German doc, needs Identify)
     "Albert Pinto Ko Gussa Kyun Aata Hai (1980)": ("movie", 87168),  # the 1980/81 original, not the 2019 remake
     "Beasts Clinging to the Straw": ("movie", 571648),           # TMDB: Beasts Clawing at Straws
     "Kanchana Seetha - Epic Retelling of the Ramayana (1978)": ("movie", 256641),

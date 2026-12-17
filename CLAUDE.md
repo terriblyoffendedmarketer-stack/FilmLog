@@ -4,7 +4,7 @@
 - **Current Phase:** Phase 7 — web edits + Jellyfin sync flow to GitHub automatically (2026-12-17, working + tested live)
 - **Done 2026-12-17:** website owner edits are permanent (`filmlog/web_edits.py`: Vercel Blob store `filmlog-edits`, merged
   into filmlog.db by `scripts/auto_sync.sh`); Jellyfin sync automatic (Mac hourly + GitHub daily); passwords out of the repo.
-- **What's Next:** nothing pending. Optional: Mom + Shahid need Identify IN JELLYFIN (OVERRIDES cover FilmLog meanwhile).
+- **What's Next:** nothing pending. (Mom + Shahid fixed in Jellyfin by the user 2026-12-17; their OVERRIDES removed.)
 - **Known issues:** web ids for new rows are ~1.7e15 (time-based, on purpose). Visitor (non-owner) writes stay temporary.
 - **Live URL:** https://film-log-tau.vercel.app/ (owner password: see `~/Documents/Claude Code/.secrets/passwords.md`, never in this public repo)
 - **Active AI:** Google Gemini API (REST, $0/month, BYOK + server fallback)
@@ -78,8 +78,7 @@ also builds the Film Library page) -> `scripts/auto_sync.sh` -> `scripts/sync_je
 GitHub `FilmLog` main -> Vercel auto-deploys. AUTOMATIC: Mac LaunchAgent `com.filmlog.jellyfinsync` hourly (log
 `~/Library/Logs/filmlog-sync.log`) + GitHub Actions `jellyfin-sync.yml` daily 09:00 IST (secret TMDB_API_KEY) when
 the Mac is off. A "needs a manual look" notification = local DB edits clash with GitHub (nothing discarded). TMDB ids: `OVERRIDES` in sync_jellyfin.py > Jellyfin's own id (`tmdb_id` in library.json, set by
-Identify) > title search, so an Identify fix reaches FilmLog on the next sync. Mom + Shahid are still wrong IN
-JELLYFIN (OVERRIDES hold them). `~/Documents/Claude Code/Jellyfin Mac/jellyfin-mac-setup` is an
+Identify) > title search, so an Identify fix reaches FilmLog on the next sync. `~/Documents/Claude Code/Jellyfin Mac/jellyfin-mac-setup` is an
 OLD clone: never read from it. Notes written on the live site stay in Vercel's /tmp and are lost (Phase 7).
 
 ### How issue images are chosen
